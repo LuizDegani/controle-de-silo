@@ -1,7 +1,7 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/app.js';
-import { hashSessionToken } from '../src/security.js';
+import { hashPassword, hashSessionToken } from '../src/security.js';
 
 const pool = {
   async query() {
@@ -110,6 +110,172 @@ test('creates a truck and returns a JSON response for the client', async () => {
   } finally {
     await new Promise((resolve, reject) => {
       truckServer.close((error) => error ? reject(error) : resolve());
+    });
+  }
+});
+
+test('logs in an alphanumeric username with no CPF before empty-CPF matches', async () => {
+  const password = 'driver-password-123';
+  const users = [
+    {
+      id: 'd2719b0f-7287-48f3-93ea-998220e758fc',
+      name: 'Administrador',
+      login: 'admin',
+      cpf: null,
+      email: null,
+      role: 'ADMIN',
+      active: true,
+      base: 'Rio Verde',
+      default_plate: null,
+      password_hash: await hashPassword('admin-password-123'),
+    },
+    {
+      id: 'bc728a39-7db4-4f4a-9b9f-8ae32d313aae',
+      name: 'Motorista Teste',
+      login: 'teste',
+      cpf: null,
+      email: null,
+      role: 'MOTORISTA',
+      active: true,
+      base: 'Rio Verde',
+      default_plate: null,
+      password_hash: await hashPassword(password),
+    },
+  ];
+  const pool = {
+    async query(sql, values = []) {
+      if (sql.includes('FROM users') && sql.includes('password_hash')) {
+        const [login, cpfDigits] = values;
+        const cpfConditionIsGuarded = sql.includes("$2 <> ''");
+        const account = users.find((user) => (
+          user.login.toLowerCase() === login
+          || user.email?.toLowerCase() === login
+          || ((!cpfConditionIsGuarded || cpfDigits !== '')
+            && (user.cpf || '').replace(/\D/g, '') === cpfDigits)
+        ));
+        return { rows: account ? [account] : [], rowCount: account ? 1 : 0 };
+      }
+      if (sql.startsWith('INSERT INTO sessions')) {
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.startsWith('DELETE FROM sessions')) {
+        return { rows: [], rowCount: 0 };
+      }
+      throw new Error(`Unexpected query: ${sql}`);
+    },
+  };
+  const loginServer = createApp({ pool }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => loginServer.once('listening', resolve));
+
+  try {
+    const response = await fetch(`http://127.0.0.1:${loginServer.address().port}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ login: 'teste', password }),
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).user.login, 'teste');
+  } finally {
+    await new Promise((resolve, reject) => {
+      loginServer.close((error) => error ? reject(error) : resolve());
+    });
+  }
+});
+
+test('generates unique user logins and accepts eight-character passwords', async () => {
+  const token = 'admin-session-token';
+  const admin = {
+    id: 'd2719b0f-7287-48f3-93ea-998220e758fc',
+    name: 'Administrador',
+    login: 'admin',
+    cpf: null,
+    email: null,
+    role: 'ADMIN',
+    active: true,
+    base: 'Rio Verde',
+    default_plate: null,
+  };
+  const logins = new Set(['admin']);
+  const createdUsers = [];
+  const pool = {
+    async query(sql, values = []) {
+      if (sql.includes('FROM sessions s')) {
+        assert.deepEqual(values, [hashSessionToken(token)]);
+        return { rows: [admin], rowCount: 1 };
+      }
+      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
+        return { rows: [], rowCount: 0 };
+      }
+      if (sql.includes('pg_advisory_xact_lock')) {
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.startsWith('SELECT 1 FROM users WHERE lower(login) = $1')) {
+        const exists = logins.has(values[0]);
+        return { rows: exists ? [{ '?column?': 1 }] : [], rowCount: exists ? 1 : 0 };
+      }
+      if (sql.startsWith('INSERT INTO users')) {
+        createdUsers.push({ id: values[0], login: values[2], hash: values[3] });
+        logins.add(values[2]);
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.startsWith('UPDATE users SET password_hash')) {
+        return { rows: [{ id: values[1] }], rowCount: 1 };
+      }
+      if (sql.startsWith('DELETE FROM sessions')) {
+        return { rows: [], rowCount: 0 };
+      }
+      throw new Error(`Unexpected query: ${sql}`);
+    },
+    async connect() {
+      return this;
+    },
+    release() {},
+  };
+  const userServer = createApp({ pool }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => userServer.once('listening', resolve));
+  const baseUrl = `http://127.0.0.1:${userServer.address().port}`;
+
+  try {
+    const createUser = async () => fetch(`${baseUrl}/api/users`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: `amg_session=${token}`,
+      },
+      body: JSON.stringify({
+        nome: 'José da Silva',
+        senha: 'senha123',
+        perfil: 'MOTORISTA',
+        base: 'Rio Verde',
+        placa: '',
+      }),
+    });
+
+    const first = await createUser();
+    const firstUser = await first.json();
+    assert.equal(first.status, 201);
+    assert.equal(firstUser.login, 'jose.da.silva');
+
+    const second = await createUser();
+    const secondUser = await second.json();
+    assert.equal(second.status, 201);
+    assert.equal(secondUser.login, 'jose.da.silva.2');
+    assert.equal(createdUsers.length, 2);
+    assert.ok(createdUsers.every((user) => user.hash.startsWith('scrypt$')));
+
+    const reset = await fetch(`${baseUrl}/api/users/${firstUser.id}/password`, {
+      method: 'PUT',
+      headers: {
+        'content-type': 'application/json',
+        cookie: `amg_session=${token}`,
+      },
+      body: JSON.stringify({ senha: 'nova1234' }),
+    });
+    assert.equal(reset.status, 204);
+  } finally {
+    await new Promise((resolve, reject) => {
+      userServer.close((error) => error ? reject(error) : resolve());
     });
   }
 });

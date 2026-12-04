@@ -23,10 +23,7 @@ const loginSchema = z.object({
 
 const userSchema = z.object({
   nome: z.string().trim().min(2).max(160),
-  login: z.string().trim().min(3).max(80).regex(/^[\p{L}\p{N}._-]+$/u),
-  cpf: z.string().trim().max(20).optional().default(''),
-  email: z.union([z.email(), z.literal('')]).optional().default(''),
-  senha: z.string().min(12).max(256).optional(),
+  senha: z.string().min(8).max(256).optional(),
   perfil: z.enum(['ADMIN', 'MOTORISTA']),
   base: z.enum(publicBases),
   placa: z.string().trim().max(8).optional().default(''),
@@ -137,6 +134,30 @@ function publicUser(row) {
 
 function numeric(value) {
   return Number(value);
+}
+
+function userLoginBase(name) {
+  const slug = name.normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '.')
+    .replace(/^\.+|\.+$/g, '')
+    .slice(0, 70)
+    .replace(/\.+$/g, '');
+  return slug.length >= 3 ? slug : 'usuario';
+}
+
+async function uniqueUserLogin(client, name) {
+  const base = userLoginBase(name);
+  for (let suffix = 1; suffix <= 10_000; suffix += 1) {
+    const login = suffix === 1 ? base : `${base}.${suffix}`;
+    const existing = await client.query(
+      'SELECT 1 FROM users WHERE lower(login) = $1',
+      [login],
+    );
+    if (!existing.rowCount) return login;
+  }
+  throw new HttpError(409, 'Não foi possível gerar um login único para este nome.');
 }
 
 function formatDate(value) {
@@ -350,7 +371,13 @@ export function createApp({ pool }) {
               default_plate, password_hash
        FROM users
        WHERE lower(login) = $1 OR lower(email) = $1 OR
-             regexp_replace(coalesce(cpf, ''), '[^0-9]', '', 'g') = $2
+             ($2 <> '' AND
+              regexp_replace(coalesce(cpf, ''), '[^0-9]', '', 'g') = $2)
+       ORDER BY CASE
+         WHEN lower(login) = $1 THEN 0
+         WHEN lower(email) = $1 THEN 1
+         ELSE 2
+       END
        LIMIT 1`,
       [login, cpfDigits],
     );
@@ -567,21 +594,26 @@ export function createApp({ pool }) {
 
   app.post('/api/users', requireAuth, requireAdmin, async (request, response) => {
     const input = parseBody(userSchema.extend({
-      senha: z.string().min(12).max(256),
+      senha: z.string().min(8).max(256),
     }), request.body, response);
     if (!input) return;
     const id = randomUUID();
-    await pool.query(
-      `INSERT INTO users
-         (id, name, login, cpf, email, password_hash, role, base, default_plate)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [
-        id, input.nome, input.login.toLowerCase(), input.cpf || null,
-        input.email || null, await hashPassword(input.senha), input.perfil,
-        input.base, input.placa || null,
-      ],
-    );
-    response.status(201).json({ id });
+    const passwordHash = await hashPassword(input.senha);
+    const login = await transaction(pool, async (client) => {
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('amaggi:create-user'))");
+      const generatedLogin = await uniqueUserLogin(client, input.nome);
+      await client.query(
+        `INSERT INTO users
+           (id, name, login, password_hash, role, base, default_plate)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [
+          id, input.nome, generatedLogin, passwordHash,
+          input.perfil, input.base, input.placa || null,
+        ],
+      );
+      return generatedLogin;
+    });
+    response.status(201).json({ id, login });
   });
 
   app.put('/api/users/:id', requireAuth, requireAdmin, async (request, response) => {
@@ -589,18 +621,16 @@ export function createApp({ pool }) {
     const id = z.uuid().safeParse(request.params.id);
     if (!input) return;
     if (!id.success) throw new HttpError(400, 'Identificador de usuário inválido.');
-    if (input.senha && input.senha.length < 12) {
-      throw new HttpError(422, 'A senha deve ter ao menos 12 caracteres.');
+    if (input.senha && input.senha.length < 8) {
+      throw new HttpError(422, 'A senha deve ter ao menos 8 caracteres.');
     }
     const passwordHash = input.senha ? await hashPassword(input.senha) : null;
     const result = await pool.query(
-      `UPDATE users SET name = $1, login = $2, cpf = $3, email = $4,
-          role = $5, base = $6, default_plate = $7,
-          password_hash = coalesce($8, password_hash), updated_at = now()
-       WHERE id = $9`,
+      `UPDATE users SET name = $1, role = $2, base = $3, default_plate = $4,
+          password_hash = coalesce($5, password_hash), updated_at = now()
+       WHERE id = $6`,
       [
-        input.nome, input.login.toLowerCase(), input.cpf || null,
-        input.email || null, input.perfil, input.base, input.placa || null,
+        input.nome, input.perfil, input.base, input.placa || null,
         passwordHash, id.data,
       ],
     );
@@ -629,9 +659,9 @@ export function createApp({ pool }) {
 
   app.put('/api/users/:id/password', requireAuth, requireAdmin, async (request, response) => {
     const id = z.uuid().safeParse(request.params.id);
-    const input = z.object({ senha: z.string().min(12).max(256) }).safeParse(request.body);
+    const input = z.object({ senha: z.string().min(8).max(256) }).safeParse(request.body);
     if (!id.success || !input.success) {
-      throw new HttpError(422, 'Informe uma nova senha com ao menos 12 caracteres.');
+      throw new HttpError(422, 'Informe uma nova senha com ao menos 8 caracteres.');
     }
     const result = await pool.query(
       'UPDATE users SET password_hash = $1, updated_at = now() WHERE id = $2',

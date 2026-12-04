@@ -54,9 +54,12 @@ async function mutate(path, method, data, successMessage) {
   const options = { method };
   if (data !== undefined) options.body = JSON.stringify(data);
   try {
-    await api(path, options);
+    const result = await api(path, options);
     await refreshData();
-    flash = { t: 'ok', m: successMessage };
+    flash = {
+      t: 'ok',
+      m: typeof successMessage === 'function' ? successMessage(result) : successMessage
+    };
     cm();
     render();
   } catch(error) {
@@ -353,16 +356,13 @@ async function adjSilo(e){
 }
 function vMot(){
   return`<div class="hd"><div><h1>Motoristas e acessos</h1><p>Somente administradores criam e gerenciam contas.</p></div><button class="btn" data-action="open-modal" data-modal="uF">+ Novo usuário</button></div>
-<form class="card mf" id="uF" data-t="Cadastro de usuário"><input type="hidden" id="u_id"><div class="fg">${F('Nome completo','<input id="u_n" required>')}${F('Usuário (login)','<input id="u_l" required>')}${F('CPF','<input id="u_c" placeholder="000.000.000-00">')}${F('E-mail','<input id="u_e" type="email">')}${F('Senha inicial (mín. 12 caracteres; vazio = manter)','<input id="u_p" type="password" minlength="12" autocomplete="new-password">')}${F('Perfil',sel('u_f',[['MOTORISTA','motorista'],['ADMIN','Gestor']]))}${F('Base padrão',sel('u_b',BASES))}${F('Veículo padrão',sel('u_t',[['','—'],...trOpts()]))}</div><p><button class="btn">Salvar usuário</button></p></form>
+<form class="card mf" id="uF" data-t="Cadastro de usuário"><input type="hidden" id="u_id"><div class="fg">${F('Nome completo','<input id="u_n" required>')}${F('Senha','<input id="u_p" type="password" minlength="8" autocomplete="new-password">')}${F('Perfil',sel('u_f',[['MOTORISTA','motorista'],['ADMIN','Gestor']]))}${F('Base padrão',sel('u_b',BASES))}${F('Veículo padrão',sel('u_t',[['','—'],...trOpts()]))}</div><p><button class="btn">Salvar usuário</button></p></form>
 <div class="card"><div class="tw"><table><tr><th>Nome</th><th>Login</th><th>Perfil</th><th>Base</th><th>Veículo</th><th>Status</th><th>Ações</th></tr>${db.users.map(u=>`<tr><td>${esc(u.nome)}</td><td>${esc(u.login)}</td><td>${roleLabel(u.perfil)}</td><td>${esc(u.base)}</td><td>${esc(u.placa||'—')}</td><td><span class="tag ${u.ativo?'':'e'}">${u.ativo?'Ativo':'Inativo'}</span></td><td><button class="btn s" data-action="edit-user" data-id="${u.id}">Editar</button> <button class="btn s" data-action="toggle-user" data-id="${u.id}">${u.ativo?'Desativar':'Ativar'}</button> <button class="btn s" data-action="reset-password" data-id="${u.id}">Redefinir senha</button> <button class="btn s" data-action="confirm-delete" data-kind="u" data-id="${u.id}">Excluir</button></td></tr>`).join('')}</table></div></div>`
 }
 function editU(i){
   const u=db.users.find(x=>x.id===i);
   u_id.value=i;
   u_n.value=u.nome;
-  u_l.value=u.login;
-  u_c.value=u.cpf;
-  u_e.value=u.email;
   u_f.value=u.perfil;
   u_b.value=u.base;
   u_t.value=u.placa;
@@ -371,15 +371,10 @@ function editU(i){
 async function subMot(e){
   e.preventDefault();
   const id=val('u_id'),
-  l=val('u_l').toLowerCase(),
   p=document.getElementById('u_p').value;
-  if(db.users.some(u=>u.login.toLowerCase()===l&&u.id!==id))return msg('err', 'Já existe um usuário com esse login.');
-  if((!id||p)&&p.length<12)return msg('err', 'A senha deve ter ao menos 12 caracteres.');
+  if((!id||p)&&p.length<8)return msg('err', 'A senha deve ter ao menos 8 caracteres.');
   const data={
     nome:val('u_n'),
-    login:l,
-    cpf:val('u_c'),
-    email:val('u_e'),
     perfil:val('u_f'),
     base:val('u_b'),
     placa:val('u_t')
@@ -389,7 +384,7 @@ async function subMot(e){
     id ? '/api/users/' + encodeURIComponent(id) : '/api/users',
     id ? 'PUT' : 'POST',
     data,
-    'Usuário salvo.'
+    id ? 'Usuário atualizado.' : (result) => `Usuário criado. Login gerado: ${result.login}`
   );
 }
 let dp=null;
@@ -439,9 +434,9 @@ async function togU(i){
   }, u.ativo ? 'Usuário desativado.' : 'Usuário ativado.');
 }
 async function pwU(i){
-  const p=prompt('Nova senha (mínimo 12 caracteres):');
+  const p=prompt('Senha:');
   if(!p)return;
-  if(p.length<12)return msg('err', 'A senha deve ter ao menos 12 caracteres.');
+  if(p.length<8)return msg('err', 'A senha deve ter ao menos 8 caracteres.');
   await mutate('/api/users/' + encodeURIComponent(i) + '/password', 'PUT', {
     senha: p
   }, 'Senha redefinida.');

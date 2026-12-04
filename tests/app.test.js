@@ -84,6 +84,11 @@ test('creates a truck and returns a JSON response for the client', async () => {
         assert.deepEqual(values, ['ABC1234', 'Volvo FH', 2022, 'Rio Verde']);
         return { rows: [], rowCount: 1 };
       }
+      if (sql.startsWith('UPDATE trucks')) {
+        const error = new Error('foreign key violation');
+        error.code = '23503';
+        throw error;
+      }
       throw new Error(`Unexpected query: ${sql}`);
     },
   };
@@ -107,6 +112,25 @@ test('creates a truck and returns a JSON response for the client', async () => {
 
     assert.equal(response.status, 201);
     assert.deepEqual(await response.json(), { placa: 'ABC1234' });
+
+    const update = await fetch(
+      `http://127.0.0.1:${truckServer.address().port}/api/trucks/ABC1234`,
+      {
+        method: 'PUT',
+        headers: {
+          'content-type': 'application/json',
+          cookie: `amg_session=${token}`,
+        },
+        body: JSON.stringify({
+          placa: 'ABC1235',
+          modelo: 'Volvo FH',
+          ano: 2022,
+          base: 'Rio Verde',
+        }),
+      },
+    );
+    assert.equal(update.status, 409);
+    assert.match((await update.json()).error, /usuários ou lançamentos vinculados/);
   } finally {
     await new Promise((resolve, reject) => {
       truckServer.close((error) => error ? reject(error) : resolve());
@@ -133,7 +157,7 @@ test('logs in an alphanumeric username with no CPF before empty-CPF matches', as
       id: 'bc728a39-7db4-4f4a-9b9f-8ae32d313aae',
       name: 'Motorista Teste',
       login: 'teste',
-      cpf: null,
+      cpf: '123.456.789-01',
       email: null,
       role: 'MOTORISTA',
       active: true,
@@ -176,6 +200,19 @@ test('logs in an alphanumeric username with no CPF before empty-CPF matches', as
 
     assert.equal(response.status, 200);
     assert.equal((await response.json()).user.login, 'teste');
+
+    const invalidCpfLikeEmail = await fetch(
+      `http://127.0.0.1:${loginServer.address().port}/api/auth/login`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          login: 'empresa12345678901@example.com',
+          password,
+        }),
+      },
+    );
+    assert.equal(invalidCpfLikeEmail.status, 401);
   } finally {
     await new Promise((resolve, reject) => {
       loginServer.close((error) => error ? reject(error) : resolve());
@@ -276,6 +313,66 @@ test('generates unique user logins and accepts eight-character passwords', async
   } finally {
     await new Promise((resolve, reject) => {
       userServer.close((error) => error ? reject(error) : resolve());
+    });
+  }
+});
+
+test('prevents the only active administrator from demoting their own account', async () => {
+  const token = 'last-admin-session-token';
+  const admin = {
+    id: 'd2719b0f-7287-48f3-93ea-998220e758fc',
+    name: 'Administrador',
+    login: 'admin',
+    cpf: null,
+    email: null,
+    role: 'ADMIN',
+    active: true,
+    base: 'Rio Verde',
+    default_plate: null,
+  };
+  let updateAttempted = false;
+  const pool = {
+    async query(sql, values = []) {
+      if (sql.includes('FROM sessions s')) {
+        assert.deepEqual(values, [hashSessionToken(token)]);
+        return { rows: [admin], rowCount: 1 };
+      }
+      if (sql.includes("WHERE role = 'ADMIN' AND active = true AND id <> $1")) {
+        return { rows: [], rowCount: 0 };
+      }
+      if (sql.startsWith('UPDATE users SET name')) {
+        updateAttempted = true;
+        return { rows: [], rowCount: 1 };
+      }
+      throw new Error(`Unexpected query: ${sql}`);
+    },
+  };
+  const adminServer = createApp({ pool }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => adminServer.once('listening', resolve));
+
+  try {
+    const response = await fetch(
+      `http://127.0.0.1:${adminServer.address().port}/api/users/${admin.id}`,
+      {
+        method: 'PUT',
+        headers: {
+          'content-type': 'application/json',
+          cookie: `amg_session=${token}`,
+        },
+        body: JSON.stringify({
+          nome: admin.name,
+          perfil: 'MOTORISTA',
+          base: admin.base,
+          placa: '',
+        }),
+      },
+    );
+    assert.equal(response.status, 409);
+    assert.match((await response.json()).error, /administrador ativo/);
+    assert.equal(updateAttempted, false);
+  } finally {
+    await new Promise((resolve, reject) => {
+      adminServer.close((error) => error ? reject(error) : resolve());
     });
   }
 });

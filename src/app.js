@@ -172,7 +172,11 @@ async function transaction(pool, callback) {
     await client.query('COMMIT');
     return result;
   } catch (error) {
-    await client.query('ROLLBACK');
+    try {
+      await client.query('ROLLBACK');
+    } catch (rollbackError) {
+      console.error('Falha ao reverter transação:', rollbackError);
+    }
     throw error;
   } finally {
     client.release();
@@ -365,7 +369,10 @@ export function createApp({ pool }) {
     const input = parseBody(loginSchema, request.body, response);
     if (!input) return;
     const login = input.login.toLowerCase();
-    const cpfDigits = login.replace(/\D/g, '');
+    const cpfCandidate = /^[\d.\-\s]+$/.test(login)
+      ? login.replace(/\D/g, '')
+      : '';
+    const cpfDigits = cpfCandidate.length === 11 ? cpfCandidate : '';
     const found = await pool.query(
       `SELECT id, name, login, cpf, email, role, active, base,
               default_plate, password_hash
@@ -624,6 +631,17 @@ export function createApp({ pool }) {
     if (input.senha && input.senha.length < 8) {
       throw new HttpError(422, 'A senha deve ter ao menos 8 caracteres.');
     }
+    if (id.data === request.user.id && input.perfil !== 'ADMIN') {
+      const anotherAdmin = await pool.query(
+        `SELECT id FROM users
+         WHERE role = 'ADMIN' AND active = true AND id <> $1
+         LIMIT 1`,
+        [id.data],
+      );
+      if (!anotherAdmin.rowCount) {
+        throw new HttpError(409, 'É necessário manter ao menos um administrador ativo.');
+      }
+    }
     const passwordHash = input.senha ? await hashPassword(input.senha) : null;
     const result = await pool.query(
       `UPDATE users SET name = $1, role = $2, base = $3, default_plate = $4,
@@ -696,15 +714,26 @@ export function createApp({ pool }) {
   app.put('/api/trucks/:plate', requireAuth, requireAdmin, async (request, response) => {
     const input = parseBody(truckSchema, request.body, response);
     if (!input) return;
-    const result = await pool.query(
-      `UPDATE trucks SET plate = $1, model = $2, year = $3, base = $4,
-          updated_at = now()
-       WHERE plate = $5`,
-      [
-        input.placa.toUpperCase(), input.modelo, input.ano, input.base,
-        request.params.plate.toUpperCase(),
-      ],
-    );
+    let result;
+    try {
+      result = await pool.query(
+        `UPDATE trucks SET plate = $1, model = $2, year = $3, base = $4,
+            updated_at = now()
+         WHERE plate = $5`,
+        [
+          input.placa.toUpperCase(), input.modelo, input.ano, input.base,
+          request.params.plate.toUpperCase(),
+        ],
+      );
+    } catch (error) {
+      if (error.code === '23503') {
+        throw new HttpError(
+          409,
+          'Não é possível alterar a placa enquanto houver usuários ou lançamentos vinculados a este caminhão.',
+        );
+      }
+      throw error;
+    }
     if (!result.rowCount) throw new HttpError(404, 'Caminhão não encontrado.');
     response.status(204).end();
   });

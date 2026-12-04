@@ -8,6 +8,7 @@
   --primary: #17684f;
   --primary-hover: #105941;
   --primary-soft: #e5f1eb;
+  --button-text: #ffffff;
   --gold: #c49345;
   --text: #192b25;
   --muted: #65766e;
@@ -49,6 +50,7 @@
   --primary: #83c6a5;
   --primary-hover: #a0d8bb;
   --primary-soft: #203d30;
+  --button-text: #10372a;
   --gold: #d2a75f;
   --text: #e6eee9;
   --muted: #a0b0a7;
@@ -82,6 +84,7 @@
     --primary: #83c6a5;
     --primary-hover: #a0d8bb;
     --primary-soft: #203d30;
+    --button-text: #10372a;
     --gold: #d2a75f;
     --text: #e6eee9;
     --muted: #a0b0a7;
@@ -647,7 +650,7 @@ input[type="checkbox"] {
   border-radius: 10px;
   background: var(--primary);
   box-shadow: 0 3px 8px rgba(15, 71, 51, .15);
-  color: #fff;
+  color: var(--button-text);
   cursor: pointer;
   font-size: 12px;
   font-weight: 650;

@@ -1,5 +1,7 @@
-let db = { users: [], trucks: [], silos: [], nfs: [], mov: [], revs: [] };
+const emptyData = () => ({ users: [], trucks: [], silos: [], nfs: [], mov: [], revs: [] });
+let db = emptyData();
 let me = null, view = 'dash', flash = null;
+let modalTrigger = null;
 const $ = (selector) => document.querySelector(selector);
 const val = (id) => document.getElementById(id).value.trim();
 const esc = (value) => String(value ?? '').replace(/[&<>\"]/g, (char) => ({
@@ -8,7 +10,11 @@ const esc = (value) => String(value ?? '').replace(/[&<>\"]/g, (char) => ({
 const fmt = (value) => Number(value).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
 const fdt = (value) => new Date(value).toLocaleString('pt-BR');
 const fd = (value) => value.split('-').reverse().join('/');
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => {
+  const date = new Date();
+  date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+  return date.toISOString().slice(0, 10);
+};
 const BASES = ['Rio Verde', 'Ribas do Rio Pardo'];
 const PRODS = ['Soja', 'Milho', 'Fertilizantes', 'Insumos', 'Outro'];
 const TIPOS = ['Preventiva', 'Corretiva', 'Troca de óleo', 'Freios', 'Pneus', 'Elétrica', 'Suspensão'];
@@ -39,9 +45,26 @@ async function api(path, options = {}) {
     }
   }
   if (!response.ok) {
-    throw new Error(payload?.error || `Não foi possível concluir a operação (HTTP ${response.status}).`);
+    const error = new Error(
+      payload?.error || `Não foi possível concluir a operação (HTTP ${response.status}).`,
+    );
+    if (response.status === 401 && path !== '/api/auth/login') {
+      error.sessionExpired = true;
+      expireSession(error.message);
+    }
+    throw error;
   }
   return payload;
+}
+
+function expireSession(message) {
+  me = null;
+  db = emptyData();
+  view = 'dash';
+  flash = null;
+  render();
+  const loginError = $('#le');
+  if (loginError) loginError.textContent = message;
 }
 
 async function refreshData() {
@@ -53,18 +76,28 @@ async function refreshData() {
 async function mutate(path, method, data, successMessage) {
   const options = { method };
   if (data !== undefined) options.body = JSON.stringify(data);
+  let result;
   try {
-    const result = await api(path, options);
-    await refreshData();
-    flash = {
-      t: 'ok',
-      m: typeof successMessage === 'function' ? successMessage(result) : successMessage
-    };
-    cm();
-    render();
-  } catch(error) {
+    result = await api(path, options);
+  } catch (error) {
     msg('err', error.message);
+    return;
   }
+  try {
+    await refreshData();
+  } catch (error) {
+    const message = error.sessionExpired
+      ? error.message
+      : `Operação concluída, mas não foi possível atualizar os dados: ${error.message}`;
+    msg('err', message);
+    return;
+  }
+  flash = {
+    t: 'ok',
+    m: typeof successMessage === 'function' ? successMessage(result) : successMessage
+  };
+  cm();
+  render();
 }
 
 async function initApp() {
@@ -74,6 +107,7 @@ async function initApp() {
     if (me) await refreshData();
     render();
   } catch (error) {
+    if (error.sessionExpired) return;
     $('#app').innerHTML = '<main class="card"><h1>Sistema indisponível</h1><p>' + esc(error.message) + '</p><button class="btn" data-action="retry">Tentar novamente</button></main>';
   }
 }
@@ -87,7 +121,7 @@ const F=(l, h, c='')=>`<label class="${c}">${l}${h}</label>`;
 const trOpts=()=>db.trucks.map(t=>[t.placa, t.placa+' · '+t.modelo]);
 const drOpts=()=>db.users.filter(u=>u.perfil==='MOTORISTA'&&u.ativo).map(u=>[u.id, u.nome]);
 const msg=(t, m)=>{
-  const h=`<div class="al ${t}">${esc(m)}</div>`,
+  const h=`<div class="al ${t}" role="${t==='err'?'alert':'status'}" aria-live="${t==='err'?'assertive':'polite'}">${esc(m)}</div>`,
   o=document.querySelector('.mf.open');
   if(o){
     let e=o.querySelector('.fe');
@@ -99,19 +133,33 @@ const msg=(t, m)=>{
     e.innerHTML=h;
     o.scrollTop=0
   }
-  else{
+  else if ($('#fl')) {
     $('#fl').innerHTML=h;
     scrollTo(0, 0)
+  } else if ($('#le')) {
+    $('#le').textContent=m;
+  } else {
+    toast(t, m);
   }
 };
 function openM(id, r=1){
   const f=document.getElementById(id);
+  if (!f) return;
+  modalTrigger = document.activeElement instanceof HTMLElement
+    ? document.activeElement
+    : null;
   if(r)f.reset();
   if(!f.querySelector('.mh'))f.insertAdjacentHTML('afterbegin', `<div class="mh"><h3>${esc(f.dataset.t)}</h3><button type="button" class="btn s" data-action="close">Fechar</button></div>`);
+  const title = f.querySelector('.mh h3');
+  title.id = `${id}-title`;
+  f.setAttribute('role', 'dialog');
+  f.setAttribute('aria-modal', 'true');
+  f.setAttribute('aria-labelledby', title.id);
   const e=f.querySelector('.fe');
   if(e)e.remove();
   f.classList.add('open');
   $('#bd').style.display='block';
+  $('#bd').setAttribute('aria-hidden', 'false');
   if(id==='nfF')prev();
   if(id==='sF'&&r)fillA();
   const i=f.querySelector('input:not([type=hidden]),select');
@@ -119,22 +167,47 @@ function openM(id, r=1){
 }
 function cm(){
   document.querySelectorAll('.mf.open').forEach(f=>f.classList.remove('open'));
-  $('#bd').style.display='none'
+  const backdrop = $('#bd');
+  if (backdrop) {
+    backdrop.style.display='none';
+    backdrop.setAttribute('aria-hidden', 'true');
+  }
+  if (modalTrigger?.isConnected) modalTrigger.focus();
+  modalTrigger = null;
 }
 addEventListener('keydown', e=>{
-  if(e.key==='Escape')cm()
+  const modal = document.querySelector('.mf.open');
+  if(e.key==='Escape') {
+    cm();
+    return;
+  }
+  if (e.key !== 'Tab' || !modal) return;
+  const focusable = [...modal.querySelectorAll(
+    'button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), [href], [tabindex]:not([tabindex="-1"])',
+  )];
+  if (!focusable.length) {
+    e.preventDefault();
+    modal.focus();
+    return;
+  }
+  if (e.shiftKey && document.activeElement === focusable[0]) {
+    e.preventDefault();
+    focusable[focusable.length - 1].focus();
+  } else if (!e.shiftKey && document.activeElement === focusable[focusable.length - 1]) {
+    e.preventDefault();
+    focusable[0].focus();
+  }
 });
 async function doLogin(e){
   e.preventDefault();
   try{
-    const session = await api('/api/auth/login', {
+    await api('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({
         login: val('lg'),
         password: document.getElementById('pw').value
       })
     });
-    me = session.user;
     await refreshData();
     view = 'dash';
     render();
@@ -165,7 +238,7 @@ const IC={
   mot:'<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   cam:'<path d="M2 6h12v10H2zM14 9h5l3 3v4h-8"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>'
 };
-const ic=k=>`<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[k]}</svg>`;
+const ic=k=>`<svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[k]}</svg>`;
 function byProd(nf){
   const m={};
   nf.forEach(n=>m[n.prod]=(m[n.prod]||0)+n.peso);
@@ -184,7 +257,7 @@ const MENU=()=>[['dash', 'Painel'], ['nf', 'Notas Fiscais'], ['rev', 'Revisões'
 function render(){
   const A=$('#app');
   if(!me){
-    A.innerHTML=`<div class="login"><div class="lh"><div class="brand">AMAGGI<small style="color:#cfe3d3">Operações</small></div><h1>Gestão integrada de frota, notas fiscais e armazenagem</h1><p>Controle em tempo real o saldo dos silos de Rio Verde e Ribas do Rio Pardo, com rastreabilidade de cada lançamento.</p><ul><li>Saldo de silo atualizado a cada NF</li><li>Histórico de revisões por caminhão</li><li>Auditoria completa de ajustes</li></ul></div><form class="lc" id="loginF"><div class="brand">AMAGGI<small>Operações · Frota, NFs e Silos</small></div><h2>Acesso ao sistema</h2><div class="fg">${F('E-mail, CPF ou usuário','<input id="lg" autocomplete="username" required>')}${F('Senha','<input id="pw" type="password" autocomplete="current-password" required>')}</div><p id="le" role="alert"></p><button class="btn">Entrar</button><p class="hint">Acesso restrito a usuários autorizados. Contas são criadas apenas pelo administrador.</p></form></div>`;
+    A.innerHTML=`<div class="login"><div class="lh"><div class="brand">AMAGGI<small style="color:#cfe3d3">Operações</small></div><h1>Gestão integrada de frota, notas fiscais e armazenagem</h1><p>Consulte o saldo dos silos de Rio Verde e Ribas do Rio Pardo, com rastreabilidade de cada lançamento.</p><ul><li>Saldo dos silos atualizado após cada descarga</li><li>Histórico de revisões por caminhão</li><li>Auditoria completa de ajustes</li></ul></div><form class="lc" id="loginF"><div class="brand">AMAGGI<small>Operações · Frota, NFs e Silos</small></div><h2>Acesso ao sistema</h2><div class="fg">${F('E-mail, CPF ou usuário','<input id="lg" autocomplete="username" required>')}${F('Senha','<input id="pw" type="password" autocomplete="current-password" required>')}</div><p id="le" role="alert"></p><button class="btn">Entrar</button><p class="hint">Acesso restrito a usuários autorizados. Contas são criadas apenas pelo administrador.</p></form></div>`;
     return
   }
   const V={
@@ -198,7 +271,7 @@ function render(){
   const fh='',
   fk=flash;
   flash=null;
-  A.innerHTML=`<div class="shell"><nav><div class="brand">AMAGGI<small>Operações</small></div>${MENU().map(([k,t])=>`<button class="${k===view?'on':''}" data-view="${k}">${ic(k)}${t}</button>`).join('')}<div class="sp"></div><div class="u"><i class="av">${esc(me.nome.split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase())}</i><span>${esc(me.nome)}<small>${roleLabel(me.perfil)}</small></span></div><button data-action="logout">Sair</button></nav><main><div class="top"><b>${(MENU().find(m=>m[0]===view)||[])[1]}</b><span>${new Date().toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long',year:'numeric'})} · ${roleLabel(me.perfil)}</span></div><div id="fl">${fh}</div>${V()}</main></div><div id="bd" data-action="close"></div>`;
+  A.innerHTML=`<div class="shell"><nav aria-label="Navegação principal"><div class="brand">AMAGGI<small>Operações</small></div>${MENU().map(([k,t])=>`<button class="${k===view?'on':''}" data-view="${k}"${k===view?' aria-current="page"':''}>${ic(k)}${t}</button>`).join('')}<div class="sp"></div><div class="u"><i class="av">${esc(me.nome.split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase())}</i><span>${esc(me.nome)}<small>${roleLabel(me.perfil)}</small></span></div><button data-action="logout">Sair</button></nav><main><div class="top"><b>${(MENU().find(m=>m[0]===view)||[])[1]}</b><span>${new Date().toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long',year:'numeric'})} · ${roleLabel(me.perfil)}</span></div><div id="fl">${fh}</div>${V()}</main></div><div id="bd" data-action="close" aria-hidden="true"></div>`;
   if(view==='nf'){
     nfT();
     prev()
@@ -211,21 +284,24 @@ function toast(t, m){
   const d=document.createElement('div');
   d.className='toast '+t;
   d.textContent=m;
+  d.setAttribute('role', t === 'err' ? 'alert' : 'status');
+  d.setAttribute('aria-live', t === 'err' ? 'assertive' : 'polite');
   document.body.appendChild(d);
   setTimeout(()=>d.remove(), 5500)
 }
 const pct=s=>s.cap>0?Math.round(s.vol/s.cap*100):0;
-const siloCard=s=>`<div class="card sc"><div class="ring" style="--p:${Math.min(100,pct(s))};--c:${pct(s)>85?'var(--gold)':'var(--g2)'}"><b>${pct(s)}%</b></div><div style="flex:1"><h3>${esc(s.nome)}</h3><div class="hint">${esc(s.base)}</div><div class="bar"><i class="${pct(s)>85?'w':''}" style="width:${Math.min(100,pct(s))}%"></i></div><span class="hint">${fmt(s.vol)} t de ${fmt(s.cap)} t · livre ${fmt(s.cap-s.vol)} t</span></div></div>`;
+const siloCard=s=>`<div class="card sc"><div class="ring" style="--p:${Math.min(100,pct(s))};--c:${pct(s)>=85?'var(--gold)':'var(--g2)'}"><b>${pct(s)}%</b></div><div style="flex:1"><h3>${esc(s.nome)}</h3><div class="hint">${esc(s.base)}</div><div class="bar"><i class="${pct(s)>=85?'w':''}" style="width:${Math.min(100,pct(s))}%"></i></div><span class="hint">${fmt(s.vol)} t de ${fmt(s.cap)} t · livre ${fmt(s.cap-s.vol)} t</span></div></div>`;
 const mine=a=>isA()?a:a.filter(x=>(x.mot||x.user)===me.id);
 function vDash(){
   const nf=mine(db.nfs),
+  unloaded=nf.filter(n=>n.status==='Descarregada'),
   rv=mine(db.revs),
   pend=rv.filter(r=>r.status!==ST[0]);
   return`<div class="hd"><div><h1>Painel operacional</h1><p>Olá, ${esc(me.nome.split(' ')[0])}. Visão geral das bases.</p></div></div>
 <div class="grid">${db.silos.map(siloCard).join('')}</div>
-<div class="grid"><div class="kpi"><b>${nf.length}</b><span>Notas fiscais lançadas</span></div><div class="kpi" style="border-left-color:var(--gold)"><b>${nf.filter(n=>n.status==='Em trânsito').length}</b><span>NFs em trânsito (aguardando descarga)</span></div><div class="kpi"><b>${fmt(nf.filter(n=>n.status!=='Em trânsito').reduce((a,n)=>a+n.peso,0))} t</b><span>Peso descarregado nos silos</span></div><div class="kpi" style="border-left-color:var(--gold)"><b>${pend.length}</b><span>Revisões pendentes / em andamento</span></div>${isA()?`<div class="kpi"><b>${db.users.filter(u=>u.perfil==='MOTORISTA'&&u.ativo).length}</b><span>Motoristas ativos</span></div>`:''}</div>
-<div class="two"><div class="card"><h3 style="margin-bottom:6px">Peso movimentado por produto</h3>${byProd(nf.filter(n=>n.status!=='Em trânsito'))}</div><div class="card"><h3 style="margin-bottom:6px">Alertas operacionais</h3>${alerts(rv)}</div></div>
-<div class="card"><h3 style="margin-bottom:10px">Últimas notas fiscais</h3><div class="tw"><table><tr><th>NF</th><th>Data</th><th>Base</th><th>Produto</th><th>Peso (t)</th><th>Placa</th><th>Status</th></tr>${nf.slice(0,5).map(n=>`<tr><td>${esc(n.numero)}</td><td>${fd(n.data)}</td><td>${esc(n.base)}</td><td>${esc(n.prod)}</td><td>${fmt(n.peso)}</td><td>${n.placa}</td><td>${nfTag(n)}</td></tr>`).join('')||'<tr><td colspan="7" class="hint">Nenhuma NF lançada ainda.</td></tr>'}</table></div></div>
+<div class="grid"><div class="kpi"><b>${nf.length}</b><span>Notas fiscais lançadas</span></div><div class="kpi" style="border-left-color:var(--gold)"><b>${nf.filter(n=>n.status==='Em trânsito').length}</b><span>NFs em trânsito (aguardando descarga)</span></div><div class="kpi"><b>${fmt(unloaded.reduce((a,n)=>a+n.peso,0))} t</b><span>Peso descarregado nos silos</span></div><div class="kpi" style="border-left-color:var(--gold)"><b>${pend.length}</b><span>Revisões pendentes / em andamento</span></div>${isA()?`<div class="kpi"><b>${db.users.filter(u=>u.perfil==='MOTORISTA'&&u.ativo).length}</b><span>Motoristas ativos</span></div>`:''}</div>
+<div class="two"><div class="card"><h3 style="margin-bottom:6px">Peso movimentado por produto</h3>${byProd(unloaded)}</div><div class="card"><h3 style="margin-bottom:6px">Alertas operacionais</h3>${alerts(rv)}</div></div>
+<div class="card"><h3 style="margin-bottom:10px">Últimas notas fiscais</h3><div class="tw"><table><tr><th>NF</th><th>Data</th><th>Base</th><th>Produto</th><th>Peso (t)</th><th>Placa</th><th>Status</th></tr>${nf.slice(0,5).map(n=>`<tr><td>${esc(n.numero)}</td><td>${fd(n.data)}</td><td>${esc(n.base)}</td><td>${esc(n.prod)}</td><td>${fmt(n.peso)}</td><td>${esc(n.placa)}</td><td>${nfTag(n)}</td></tr>`).join('')||'<tr><td colspan="7" class="hint">Nenhuma NF lançada ainda.</td></tr>'}</table></div></div>
 <div class="card"><h3 style="margin-bottom:10px">Revisões recentes</h3>${revTable(rv.slice(0,5))}</div>`
 }
 function vNF(){
@@ -235,7 +311,8 @@ function vNF(){
 }
 function nfT(){
   const g=id=>document.getElementById(id)?.value||'';
-  const r=mine(db.nfs).filter(n=>(!g('f_b')||n.base===g('f_b'))&&(!g('f_m')||n.mot===g('f_m'))&&(!g('f_d')||n.data===g('f_d'))&&(!g('f_n')||n.numero.includes(g('f_n'))));
+  const search=g('f_n').toLocaleLowerCase('pt-BR');
+  const r=mine(db.nfs).filter(n=>(!g('f_b')||n.base===g('f_b'))&&(!g('f_m')||n.mot===g('f_m'))&&(!g('f_d')||n.data===g('f_d'))&&(!search||n.numero.toLocaleLowerCase('pt-BR').includes(search)));
   $('#nft').innerHTML=`<table><tr><th>NF</th><th>Data</th><th>Base</th><th>Produto</th><th>Peso (t)</th><th>Placa</th><th>Motorista</th><th>Obs.</th><th>Status</th><th></th></tr>${r.map(n=>`<tr><td>${esc(n.numero)}</td><td>${fd(n.data)}</td><td>${esc(n.base)}</td><td>${esc(n.prod)}</td><td>${fmt(n.peso)}</td><td>${esc(n.placa)}</td><td>${esc(uname(n.mot))}</td><td>${esc(n.obs)}</td><td>${nfTag(n)}</td><td>${n.status==='Em trânsito'?`<button class="btn s" data-action="confirm-invoice" data-id="${n.id}">Confirmar descarga</button> <button class="btn s" data-action="confirm-delete" data-kind="n" data-id="${n.id}">Cancelar NF</button>`:''}</td></tr>`).join('')||'<tr><td colspan="10" class="hint">Nenhum registro.</td></tr>'}</table>`
 }
 const nfTag=n=>n.status==='Em trânsito'
@@ -250,7 +327,15 @@ async function confNF(id){
     const result = await api('/api/invoices/' + encodeURIComponent(id) + '/confirm', {
       method: 'POST'
     });
-    await refreshData();
+    try {
+      await refreshData();
+    } catch (error) {
+      const message = error.sessionExpired
+        ? error.message
+        : `Descarga confirmada, mas não foi possível atualizar os dados: ${error.message}`;
+      msg('err', message);
+      return;
+    }
     flash = {
       t: 'ok',
       m: `Descarga da NF ${n.numero} confirmada. Silo ${result.base}: ${fmt(result.before)} t → ${fmt(result.after)} t.`
@@ -290,7 +375,7 @@ async function subNF(e){
   }, 'NF registrada como Em trânsito. O saldo será atualizado após a descarga.');
 }
 const stTag=s=>`<span class="tag ${s===ST[0]?'':s===ST[1]?'w':'e'}">${esc(s)}</span>`;
-const revTable=r=>`<div class="tw"><table><tr><th>Data</th><th>Placa</th><th>Motorista</th><th>Base</th><th>Tipo</th><th>Km</th><th>Itens</th><th>Status</th><th>Obs.</th></tr>${r.map(x=>`<tr><td>${fd(x.data)}</td><td>${x.placa}</td><td>${esc(uname(x.mot))}</td><td>${esc(x.base)}</td><td>${esc(x.tipo)}</td><td>${fmt(x.km)}</td><td>${esc(x.itens.join(', '))}</td><td>${stTag(x.status)}</td><td>${esc(x.obs)}</td></tr>`).join('')||'<tr><td colspan="9" class="hint">Nenhuma revisão.</td></tr>'}</table></div>`;
+const revTable=r=>`<div class="tw"><table><tr><th>Data</th><th>Placa</th><th>Motorista</th><th>Base</th><th>Tipo</th><th>Km</th><th>Itens</th><th>Status</th><th>Obs.</th></tr>${r.map(x=>`<tr><td>${fd(x.data)}</td><td>${esc(x.placa)}</td><td>${esc(uname(x.mot))}</td><td>${esc(x.base)}</td><td>${esc(x.tipo)}</td><td>${fmt(x.km)}</td><td>${esc(x.itens.join(', '))}</td><td>${stTag(x.status)}</td><td>${esc(x.obs)}</td></tr>`).join('')||'<tr><td colspan="9" class="hint">Nenhuma revisão.</td></tr>'}</table></div>`;
 function vRev(){
   return`<div class="hd"><div><h1>Revisões de caminhão</h1><p>Registre manutenções preventivas e corretivas.</p></div><button class="btn" data-action="open-modal" data-modal="rF">+ Nova revisão</button></div>
 <form class="card mf" id="rF" data-t="Registrar revisão de caminhão"><div class="fg">${F('Caminhão / placa',sel('r_t',trOpts(),me.placa))}${isA()?F('Motorista',sel('r_m',drOpts())):''}${F('Data',`<input id="r_d" type="date" value="${today()}" required>`)}${F('Km atual','<input id="r_k" type="number" min="0" required>')}${F('Base',sel('r_b',BASES,me.base))}${F('Tipo de revisão',sel('r_p',TIPOS))}${F('Status',sel('r_s',ST))}<div class="full"><span class="hint">Itens revisados</span><div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:6px">${ITENS.map(i=>`<label class="chk"><input type="checkbox" name="ri" value="${i}">${i}</label>`).join('')}</div></div>${F('Observações','<textarea id="r_o" rows="2"></textarea>','full')}</div><p><button id="rb" class="btn">Registrar revisão</button></p></form>
@@ -330,16 +415,15 @@ ${isA()?`<form class="card mf" id="sF" data-t="Ajuste de capacidade / correção
 function fillA(){
   const s=db.silos.find(x=>x.id===val('a_s'));
   if(s){
-    a_c.value=s.cap;
-    a_v.value=s.vol
+    document.getElementById('a_c').value=s.cap;
+    document.getElementById('a_v').value=s.vol
   }
 }
-setTimeout(()=>{}, 0);
 function movT(){
   if(isA())fillA();
   const b=document.getElementById('m_b')?.value||'';
   const r=mine(db.mov).filter(m=>!b||m.base===b);
-  $('#mvt').innerHTML=`<table><tr><th>Data/hora</th><th>Base</th><th>Tipo</th><th>Usuário</th><th>NF</th><th>Placa</th><th>Variação (t)</th><th>Anterior</th><th>Novo</th><th>Obs.</th></tr>${r.map(m=>`<tr><td>${fdt(m.ts)}</td><td>${esc(m.base)}</td><td>${esc(m.tipo)}</td><td>${esc(uname(m.user))}</td><td>${esc(m.nf||'—')}</td><td>${m.placa||'—'}</td><td>${m.delta>0?'+':''}${fmt(m.delta)}</td><td>${fmt(m.antes)}</td><td>${fmt(m.depois)}</td><td>${esc(m.obs)}</td></tr>`).join('')||'<tr><td colspan="10" class="hint">Sem movimentações.</td></tr>'}</table>`
+  $('#mvt').innerHTML=`<table><tr><th>Data/hora</th><th>Base</th><th>Tipo</th><th>Usuário</th><th>NF</th><th>Placa</th><th>Variação (t)</th><th>Anterior</th><th>Novo</th><th>Obs.</th></tr>${r.map(m=>`<tr><td>${fdt(m.ts)}</td><td>${esc(m.base)}</td><td>${esc(m.tipo)}</td><td>${esc(uname(m.user))}</td><td>${esc(m.nf||'—')}</td><td>${esc(m.placa||'—')}</td><td>${m.delta>0?'+':''}${fmt(m.delta)}</td><td>${fmt(m.antes)}</td><td>${fmt(m.depois)}</td><td>${esc(m.obs)}</td></tr>`).join('')||'<tr><td colspan="10" class="hint">Sem movimentações.</td></tr>'}</table>`
 }
 async function adjSilo(e){
   e.preventDefault();
@@ -361,11 +445,12 @@ function vMot(){
 }
 function editU(i){
   const u=db.users.find(x=>x.id===i);
-  u_id.value=i;
-  u_n.value=u.nome;
-  u_f.value=u.perfil;
-  u_b.value=u.base;
-  u_t.value=u.placa;
+  if (!u) return;
+  document.getElementById('u_id').value=i;
+  document.getElementById('u_n').value=u.nome;
+  document.getElementById('u_f').value=u.perfil;
+  document.getElementById('u_b').value=u.base;
+  document.getElementById('u_t').value=u.placa;
   openM('uF', 0)
 }
 async function subMot(e){
@@ -448,11 +533,12 @@ function vCam(){
 }
 function editC(p){
   const t=db.trucks.find(x=>x.placa===p);
-  c_o.value=p;
-  c_p.value=t.placa;
-  c_m.value=t.modelo;
-  c_a.value=t.ano;
-  c_b.value=t.base;
+  if (!t) return;
+  document.getElementById('c_o').value=p;
+  document.getElementById('c_p').value=t.placa;
+  document.getElementById('c_m').value=t.modelo;
+  document.getElementById('c_a').value=t.ano;
+  document.getElementById('c_b').value=t.base;
   openM('cF', 0)
 }
 async function subCam(e){
@@ -522,26 +608,40 @@ app.addEventListener('click', (event) => {
 app.addEventListener('submit', (event) => {
   const form = event.target;
   if (!(form instanceof HTMLFormElement)) return;
-  switch (form.id) {
-    case 'loginF':
-      doLogin(event);
-      break;
-    case 'nfF':
-      subNF(event);
-      break;
-    case 'rF':
-      subRev(event);
-      break;
-    case 'sF':
-      adjSilo(event);
-      break;
-    case 'uF':
-      subMot(event);
-      break;
-    case 'cF':
-      subCam(event);
-      break;
+  const handlers = {
+    loginF: doLogin,
+    nfF: subNF,
+    rF: subRev,
+    sF: adjSilo,
+    uF: subMot,
+    cF: subCam
+  };
+  const handler = handlers[form.id];
+  if (!handler) return;
+  event.preventDefault();
+  if (form.dataset.pending === 'true') return;
+
+  const button = form.querySelector('button[type="submit"], button:not([type])');
+  const previousLabel = button?.textContent;
+  form.dataset.pending = 'true';
+  form.setAttribute('aria-busy', 'true');
+  if (button) {
+    button.disabled = true;
+    button.textContent = form.id === 'loginF' ? 'Entrando…' : 'Salvando…';
   }
+
+  Promise.resolve()
+    .then(() => handler(event))
+    .catch((error) => msg('err', error.message))
+    .finally(() => {
+      if (!form.isConnected) return;
+      delete form.dataset.pending;
+      form.removeAttribute('aria-busy');
+      if (button) {
+        button.disabled = false;
+        button.textContent = previousLabel;
+      }
+    });
 });
 
 app.addEventListener('change', (event) => {
@@ -556,7 +656,12 @@ app.addEventListener('change', (event) => {
 
 app.addEventListener('input', (event) => {
   const target = event.target;
-  if (target instanceof Element && target.matches('[data-action="preview"]')) prev();
+  if (!(target instanceof Element)) return;
+  if (target.matches('[data-action="preview"]')) prev();
+  if (target.matches('#lg, #pw')) {
+    const loginError = $('#le');
+    if (loginError) loginError.textContent = '';
+  }
 });
 
 initApp();

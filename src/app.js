@@ -660,7 +660,7 @@ export function createApp({ pool }) {
       'INSERT INTO trucks (plate, model, year, base) VALUES ($1, $2, $3, $4)',
       [input.placa.toUpperCase(), input.modelo, input.ano, input.base],
     );
-    response.status(201).end();
+    response.status(201).json({ placa: input.placa.toUpperCase() });
   });
 
   app.put('/api/trucks/:plate', requireAuth, requireAdmin, async (request, response) => {

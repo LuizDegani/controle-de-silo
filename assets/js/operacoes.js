@@ -121,8 +121,7 @@ const sel=(id, o, v='', x='')=>`<select id="${id}" ${x}>${o.map(a=>{const[k,t]=A
 const F=(l, h, c='')=>`<label class="${c}">${l}${h}</label>`;
 const trOpts=()=>db.trucks.map(t=>[t.placa, t.placa+' · '+t.modelo]);
 const driverUsers=()=>db.users.filter(u=>u.perfil==='MOTORISTA'||u.perfil==='ADMIN');
-const driverLabel=u=>u.perfil==='ADMIN'?`${u.nome} (Gestor)`:u.nome;
-const drOpts=()=>driverUsers().filter(u=>u.ativo).map(u=>[u.id, driverLabel(u)]);
+const drOpts=()=>driverUsers().filter(u=>u.ativo).map(u=>[u.id, u.nome]);
 const msg=(t, m)=>{
   const h=`<div class="al ${t}" role="${t==='err'?'alert':'status'}" aria-live="${t==='err'?'assertive':'polite'}">${esc(m)}</div>`,
   o=document.querySelector('.mf.open');
@@ -310,7 +309,7 @@ function vDash(){
 function vNF(){
   return`<div class="hd"><div><h1>Notas Fiscais</h1><p>Gere a NF no carregamento. O peso só entra no silo quando você confirmar a descarga.</p></div><button class="btn" data-action="open-modal" data-modal="nfF">+ Nova NF</button></div>
 <form class="card mf" id="nfF" data-t="Gerar nota fiscal (carregamento)"><div class="fg">${F('Número da NF','<input id="nf_n" required>')}${F('Data de emissão',`<input id="nf_d" type="date" value="${today()}" required>`)}${F('Base de destino',sel('nf_b',BASES,me.base,'data-action="preview"'))}${F('Produto / carga',sel('nf_p',PRODS))}${F('Peso da carga (t)','<input id="nf_w" type="number" step="0.01" min="0.01" data-action="preview" required>')}${F('Caminhão / placa',sel('nf_t',trOpts(),me.placa))}${isA()?F('Motorista',sel('nf_m',[['','Selecione o motorista'],...drOpts()])):''}<div class="full hint" id="nf_pv"></div>${F('Observações','<textarea id="nf_o" rows="2"></textarea>','full')}</div><p><button id="nfb" class="btn">Gerar NF</button></p></form>
-<div class="card"><h3 style="margin-bottom:10px">Histórico</h3><div class="fl">${F('Base',sel('f_b',[['','Todas'],...BASES],'','data-filter="invoices"'))}${isA()?F('Motorista',sel('f_m',[['','Todos'],...driverUsers().map(u=>[u.id,driverLabel(u)])],'','data-filter="invoices"')):''}${F('Data','<input id="f_d" type="date" data-filter="invoices">')}${F('Nº da NF','<input id="f_n" data-filter="invoices">')}</div><div class="tw" id="nft"></div></div>`
+<div class="card"><h3 style="margin-bottom:10px">Histórico</h3><div class="fl">${F('Base',sel('f_b',[['','Todas'],...BASES],'','data-filter="invoices"'))}${isA()?F('Motorista',sel('f_m',[['','Todos'],...driverUsers().map(u=>[u.id,u.nome])],'','data-filter="invoices"')):''}${F('Data','<input id="f_d" type="date" data-filter="invoices">')}${F('Nº da NF','<input id="f_n" data-filter="invoices">')}</div><div class="tw" id="nft"></div></div>`
 }
 function nfT(){
   const g=id=>document.getElementById(id)?.value||'';
@@ -378,15 +377,47 @@ async function subNF(e){
   }, 'NF registrada como Em trânsito. O saldo será atualizado após a descarga.');
 }
 const stTag=s=>`<span class="tag ${s===ST[0]?'':s===ST[1]?'w':'e'}">${esc(s)}</span>`;
-const revTable=r=>`<div class="tw"><table><tr><th>Data</th><th>Placa</th><th>Motorista</th><th>Base</th><th>Tipo</th><th>Km</th><th>Itens</th><th>Status</th><th>Obs.</th></tr>${r.map(x=>`<tr><td>${fd(x.data)}</td><td>${esc(x.placa)}</td><td>${esc(uname(x.mot))}</td><td>${esc(x.base)}</td><td>${esc(x.tipo)}</td><td>${fmt(x.km)}</td><td>${esc(x.itens.join(', '))}</td><td>${stTag(x.status)}</td><td>${esc(x.obs)}</td></tr>`).join('')||'<tr><td colspan="9" class="hint">Nenhuma revisão.</td></tr>'}</table></div>`;
+const revStatusControl=x=>`<select class="status-select" data-action="revision-status" data-id="${esc(x.id)}" aria-label="Status da manutenção ${esc(x.placa)}">${ST.map(status=>`<option value="${esc(status)}"${status===x.status?' selected':''}>${esc(status)}</option>`).join('')}</select>`;
+const revTable=r=>`<div class="tw"><table><tr><th>Data</th><th>Placa</th><th>Motorista</th><th>Base</th><th>Tipo</th><th>Km</th><th>Itens</th><th>Status</th><th>Obs.</th></tr>${r.map(x=>`<tr><td>${fd(x.data)}</td><td>${esc(x.placa)}</td><td>${esc(uname(x.mot))}</td><td>${esc(x.base)}</td><td>${esc(x.tipo)}</td><td>${fmt(x.km)}</td><td>${esc(x.itens.join(', '))}</td><td>${isA()?revStatusControl(x):stTag(x.status)}</td><td>${esc(x.obs)}</td></tr>`).join('')||'<tr><td colspan="9" class="hint">Nenhuma revisão.</td></tr>'}</table></div>`;
 function vRev(){
   return`<div class="hd"><div><h1>Revisões de caminhão</h1><p>Registre manutenções preventivas e corretivas.</p></div><button class="btn" data-action="open-modal" data-modal="rF">+ Nova revisão</button></div>
 <form class="card mf" id="rF" data-t="Registrar revisão de caminhão"><div class="fg">${F('Caminhão / placa',sel('r_t',trOpts(),me.placa))}${isA()?F('Motorista',sel('r_m',[['','Selecione o motorista'],...drOpts()])):''}${F('Data',`<input id="r_d" type="date" value="${today()}" required>`)}${F('Km atual','<input id="r_k" type="number" min="0" required>')}${F('Base',sel('r_b',BASES,me.base))}${F('Tipo de revisão',sel('r_p',TIPOS))}${F('Status',sel('r_s',ST))}<div class="full"><span class="hint">Itens revisados</span><div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:6px">${ITENS.map(i=>`<label class="chk"><input type="checkbox" name="ri" value="${i}">${i}</label>`).join('')}</div></div>${F('Observações','<textarea id="r_o" rows="2"></textarea>','full')}</div><p><button id="rb" class="btn">Registrar revisão</button></p></form>
-<div class="card"><h3 style="margin-bottom:10px">Histórico</h3><div class="fl">${F('Placa',sel('g_t',[['','Todas'],...trOpts()],'','data-filter="revisions"'))}${isA()?F('Motorista',sel('g_m',[['','Todos'],...driverUsers().map(u=>[u.id,driverLabel(u)])],'','data-filter="revisions"')):''}</div><div id="rvt"></div></div>`
+<div class="card"><h3 style="margin-bottom:10px">Histórico</h3><div class="fl">${F('Placa',sel('g_t',[['','Todas'],...trOpts()],'','data-filter="revisions"'))}${isA()?F('Motorista',sel('g_m',[['','Todos'],...driverUsers().map(u=>[u.id,u.nome])],'','data-filter="revisions"')):''}</div><div id="rvt"></div></div>`
 }
 function revT(){
   const g=id=>document.getElementById(id)?.value||'';
   $('#rvt').innerHTML=revTable(mine(db.revs).filter(r=>(!g('g_t')||r.placa===g('g_t'))&&(!g('g_m')||r.mot===g('g_m'))))
+}
+async function updateRevisionStatus(select){
+  const revision=db.revs.find(item=>item.id===select.dataset.id);
+  if(!revision||revision.status===select.value)return;
+  const previous=revision.status;
+  select.disabled=true;
+  try{
+    await api(`/api/revisions/${encodeURIComponent(revision.id)}/status`,{
+      method:'PATCH',
+      body:JSON.stringify({status:select.value})
+    });
+  }catch(error){
+    if(select.isConnected){
+      select.value=previous;
+      select.disabled=false;
+    }
+    msg('err',error.message);
+    return;
+  }
+  try{
+    await refreshData();
+  }catch(error){
+    if(select.isConnected)select.disabled=false;
+    const message=error.sessionExpired
+      ?error.message
+      :`Status atualizado, mas não foi possível atualizar os dados: ${error.message}`;
+    msg('err',message);
+    return;
+  }
+  flash={t:'ok',m:'Status da manutenção atualizado.'};
+  render();
 }
 async function subRev(e){
   e.preventDefault();
@@ -650,6 +681,7 @@ app.addEventListener('submit', (event) => {
 app.addEventListener('change', (event) => {
   const target = event.target;
   if (!(target instanceof Element)) return;
+  if (target.matches('[data-action="revision-status"]')) updateRevisionStatus(target);
   if (target.matches('[data-filter="invoices"]')) nfT();
   if (target.matches('[data-filter="revisions"]')) revT();
   if (target.matches('[data-filter="movements"]')) movT();

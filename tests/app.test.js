@@ -321,6 +321,78 @@ test('generates unique user logins and accepts eight-character passwords', async
   }
 });
 
+test('allows only administrators to update a maintenance status', async () => {
+  const adminToken = 'maintenance-admin-session';
+  const driverToken = 'maintenance-driver-session';
+  const recordId = 'c3e6e5fc-c1dc-4ba8-b837-cbb9493b0711';
+  const admin = {
+    id: 'd2719b0f-7287-48f3-93ea-998220e758fc',
+    name: 'Administrador',
+    login: 'admin',
+    cpf: null,
+    email: null,
+    role: 'ADMIN',
+    active: true,
+    base: 'Rio Verde',
+    default_plate: null,
+  };
+  const driver = {
+    ...admin,
+    id: 'bc728a39-7db4-4f4a-9b9f-8ae32d313aae',
+    name: 'Motorista',
+    login: 'motorista',
+    role: 'MOTORISTA',
+  };
+  const sessions = new Map([
+    [hashSessionToken(adminToken), admin],
+    [hashSessionToken(driverToken), driver],
+  ]);
+  const updates = [];
+  const pool = {
+    async query(sql, values = []) {
+      if (sql.includes('FROM sessions s')) {
+        const user = sessions.get(values[0]);
+        return { rows: user ? [user] : [], rowCount: user ? 1 : 0 };
+      }
+      if (sql.startsWith('UPDATE maintenance_records SET status')) {
+        updates.push(values);
+        return { rows: [{ id: values[1] }], rowCount: 1 };
+      }
+      throw new Error(`Unexpected query: ${sql}`);
+    },
+  };
+  const revisionServer = createApp({ pool }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => revisionServer.once('listening', resolve));
+  const baseUrl = `http://127.0.0.1:${revisionServer.address().port}`;
+
+  try {
+    const update = (token, status) => fetch(`${baseUrl}/api/revisions/${recordId}/status`, {
+      method: 'PATCH',
+      headers: {
+        'content-type': 'application/json',
+        cookie: `amg_session=${token}`,
+      },
+      body: JSON.stringify({ status }),
+    });
+
+    const allowed = await update(adminToken, 'Concluída');
+    assert.equal(allowed.status, 204);
+    assert.deepEqual(updates, [['Concluída', recordId]]);
+
+    const forbidden = await update(driverToken, 'Em andamento');
+    assert.equal(forbidden.status, 403);
+    assert.equal(updates.length, 1);
+
+    const invalid = await update(adminToken, 'Não iniciado');
+    assert.equal(invalid.status, 422);
+    assert.equal(updates.length, 1);
+  } finally {
+    await new Promise((resolve, reject) => {
+      revisionServer.close((error) => error ? reject(error) : resolve());
+    });
+  }
+});
+
 test('prevents the only active administrator from demoting their own account', async () => {
   const token = 'last-admin-session-token';
   const admin = {

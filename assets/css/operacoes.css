@@ -583,6 +583,14 @@ textarea:focus {
   box-shadow: var(--ring);
 }
 
+.status-select {
+  width: auto;
+  min-width: 230px;
+  min-height: 36px;
+  padding: 7px 28px 7px 9px;
+  font-size: 11px;
+}
+
 input[type="checkbox"] {
   width: 17px;
   min-height: 17px;

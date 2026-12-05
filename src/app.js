@@ -47,6 +47,16 @@ const invoiceSchema = z.object({
   obs: z.string().trim().max(2000).optional().default(''),
 });
 
+const maintenanceStatusSchema = z.enum([
+  'Concluída',
+  'Em andamento',
+  'Atenção / manutenção pendente',
+]);
+
+const revisionStatusSchema = z.object({
+  status: maintenanceStatusSchema,
+});
+
 const revisionSchema = z.object({
   placa: z.string().trim().min(5).max(8),
   mot: z.string().uuid().optional(),
@@ -55,11 +65,7 @@ const revisionSchema = z.object({
   base: z.enum(publicBases),
   tipo: z.string().trim().min(1).max(100),
   itens: z.array(z.string().trim().min(1).max(100)).min(1).max(30),
-  status: z.enum([
-    'Concluída',
-    'Em andamento',
-    'Atenção / manutenção pendente',
-  ]),
+  status: maintenanceStatusSchema,
   obs: z.string().trim().max(2000).optional().default(''),
 });
 
@@ -567,6 +573,19 @@ export function createApp({ pool }) {
       ],
     );
     response.status(201).json({ id });
+  });
+
+  app.patch('/api/revisions/:id/status', requireAuth, requireAdmin, async (request, response) => {
+    const id = z.uuid().safeParse(request.params.id);
+    const input = parseBody(revisionStatusSchema, request.body, response);
+    if (!input) return;
+    if (!id.success) throw new HttpError(400, 'Identificador de revisão inválido.');
+    const result = await pool.query(
+      'UPDATE maintenance_records SET status = $1 WHERE id = $2 RETURNING id',
+      [input.status, id.data],
+    );
+    if (!result.rowCount) throw new HttpError(404, 'Revisão não encontrada.');
+    response.status(204).end();
   });
 
   app.post('/api/silos/:id/adjust', requireAuth, requireAdmin, async (request, response) => {

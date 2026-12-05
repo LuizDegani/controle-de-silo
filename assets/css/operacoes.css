@@ -82,13 +82,13 @@
 }
 
 html {
-  min-width: 320px;
+  min-width: 0;
   scroll-behavior: smooth;
   scroll-padding-top: 24px;
 }
 
 body {
-  min-width: 320px;
+  min-width: 0;
   min-height: 100vh;
   margin: 0;
   background:
@@ -681,8 +681,10 @@ input[type="checkbox"] {
   overflow-x: auto;
   border: 1px solid var(--border);
   border-radius: 12px;
+  overscroll-behavior-x: contain;
   scrollbar-color: var(--border-strong) transparent;
   scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
 }
 
 table {
@@ -1019,14 +1021,15 @@ table tr:hover td {
     position: sticky;
     z-index: 20;
     top: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
     height: auto;
-    min-height: 60px;
-    flex-direction: row;
+    min-height: 0;
+    align-content: start;
     align-items: center;
-    gap: 5px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    padding: 8px max(10px, env(safe-area-inset-left));
+    gap: 6px;
+    overflow: visible;
+    padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 8px max(10px, env(safe-area-inset-left));
     border-bottom: 1px solid var(--border);
     box-shadow: 0 6px 18px rgba(4, 45, 68, .1);
   }
@@ -1038,11 +1041,14 @@ table tr:hover td {
   }
 
   nav button {
-    min-height: 42px;
-    flex: 0 0 auto;
-    gap: 8px;
-    padding: 9px 11px;
-    white-space: nowrap;
+    min-width: 0;
+    min-height: 60px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    padding: 6px;
+    text-align: center;
+    white-space: normal;
   }
 
   nav button:hover:not(.on) {
@@ -1050,11 +1056,11 @@ table tr:hover td {
   }
 
   nav button:last-child {
-    margin-left: auto;
+    margin-left: 0;
   }
 
   main {
-    padding: 24px 20px 42px;
+    padding: 22px 18px 38px;
   }
 
   .top {
@@ -1093,15 +1099,20 @@ table tr:hover td {
   }
 
   nav {
-    min-height: 56px;
-    gap: 2px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+    padding: max(7px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(7px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
   }
 
   nav button {
-    min-height: 40px;
-    gap: 7px;
-    padding: 8px;
+    min-height: 56px;
+    gap: 2px;
+    padding: 6px 4px;
     font-size: 11px;
+  }
+
+  nav button:last-child {
+    grid-column: 2;
   }
 
   nav .ic {
@@ -1111,7 +1122,7 @@ table tr:hover td {
   }
 
   main {
-    padding: 20px 14px 32px;
+    padding: 18px 14px 30px;
   }
 
   .top {
@@ -1141,15 +1152,17 @@ table tr:hover td {
   }
 
   .grid {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
   }
 
   .kpi {
-    min-height: 98px;
+    min-height: 106px;
+    padding: 15px;
   }
 
   .sc {
+    grid-column: 1 / -1;
     min-height: 132px;
   }
 
@@ -1163,6 +1176,25 @@ table tr:hover td {
   .fl {
     grid-template-columns: minmax(0, 1fr);
     gap: 14px;
+  }
+
+  input,
+  select,
+  textarea {
+    min-height: 46px;
+    font-size: 16px;
+  }
+
+  .status-select {
+    font-size: 16px;
+  }
+
+  .btn {
+    min-height: 46px;
+  }
+
+  .btn.s {
+    min-height: 40px;
   }
 
   .full {

@@ -187,6 +187,16 @@ h3 {
   letter-spacing: .04em;
 }
 
+.brand-logo {
+  display: block;
+  width: min(100%, 280px);
+  height: auto;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: #fff;
+  object-fit: contain;
+}
+
 p {
   margin-bottom: 0;
 }
@@ -221,6 +231,10 @@ nav .brand {
   font-size: 19px;
   font-weight: 750;
   letter-spacing: .16em;
+}
+
+nav .brand-logo {
+  max-width: 208px;
 }
 
 nav .brand small {
@@ -934,6 +948,10 @@ table tr:hover td {
   letter-spacing: .15em;
 }
 
+.lh .brand-logo {
+  max-width: 320px;
+}
+
 .lh .brand small {
   color: #d2e4d8;
 }
@@ -991,6 +1009,10 @@ table tr:hover td {
   font-size: 23px;
   font-weight: 750;
   letter-spacing: .12em;
+}
+
+.login .lc .brand-logo {
+  max-width: 240px;
 }
 
 .login .lc .brand small {

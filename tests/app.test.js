@@ -32,6 +32,10 @@ test('serves the application and its static assets', async () => {
   const script = await fetch(`${baseUrl}/assets/js/operacoes.js`);
   assert.equal(script.status, 200);
   assert.match(script.headers.get('content-type'), /javascript/);
+
+  const logo = await fetch(`${baseUrl}/images/logo.png`);
+  assert.equal(logo.status, 200);
+  assert.match(logo.headers.get('content-type'), /image\/png/);
 });
 
 test('returns an anonymous session and protects operational data', async () => {

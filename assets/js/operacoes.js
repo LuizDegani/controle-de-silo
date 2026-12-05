@@ -20,6 +20,7 @@ const PRODS = ['Soja', 'Milho', 'Fertilizantes', 'Insumos', 'Outro'];
 const TIPOS = ['Preventiva', 'Corretiva', 'Troca de óleo', 'Freios', 'Pneus', 'Elétrica', 'Suspensão'];
 const ITENS = ['Óleo e filtros', 'Freios', 'Pneus', 'Elétrica', 'Suspensão', 'Luzes'];
 const ST = ['Concluída', 'Em andamento', 'Atenção / manutenção pendente'];
+const BRAND_LOGO = '<img class="brand-logo" src="/images/logo.png" alt="AMAGGI" width="1396" height="146">';
 
 async function api(path, options = {}) {
   const response = await fetch(path, {
@@ -257,7 +258,7 @@ const MENU=()=>[['dash', 'Painel'], ['nf', 'Notas Fiscais'], ['rev', 'Revisões'
 function render(){
   const A=$('#app');
   if(!me){
-    A.innerHTML=`<div class="login"><div class="lh"><div class="brand">AMAGGI<small style="color:#cfe3d3">Operações</small></div><h1>Gestão integrada de frota, notas fiscais e armazenagem</h1><p>Consulte o saldo dos silos de Rio Verde e Ribas do Rio Pardo, com rastreabilidade de cada lançamento.</p><ul><li>Saldo dos silos atualizado após cada descarga</li><li>Histórico de revisões por caminhão</li><li>Auditoria completa de ajustes</li></ul></div><form class="lc" id="loginF"><div class="brand">AMAGGI<small>Operações · Frota, NFs e Silos</small></div><h2>Acesso ao sistema</h2><div class="fg">${F('E-mail, CPF ou usuário','<input id="lg" autocomplete="username" required>')}${F('Senha','<input id="pw" type="password" autocomplete="current-password" required>')}</div><p id="le" role="alert"></p><button class="btn">Entrar</button><p class="hint">Acesso restrito a usuários autorizados. Contas são criadas apenas pelo administrador.</p></form></div>`;
+    A.innerHTML=`<div class="login"><div class="lh"><div class="brand">${BRAND_LOGO}<small style="color:#cfe3d3">Operações</small></div><h1>Gestão integrada de frota, notas fiscais e armazenagem</h1><p>Consulte o saldo dos silos de Rio Verde e Ribas do Rio Pardo, com rastreabilidade de cada lançamento.</p><ul><li>Saldo dos silos atualizado após cada descarga</li><li>Histórico de revisões por caminhão</li><li>Auditoria completa de ajustes</li></ul></div><form class="lc" id="loginF"><div class="brand">${BRAND_LOGO}<small>Operações · Frota, NFs e Silos</small></div><h2>Acesso ao sistema</h2><div class="fg">${F('E-mail, CPF ou usuário','<input id="lg" autocomplete="username" required>')}${F('Senha','<input id="pw" type="password" autocomplete="current-password" required>')}</div><p id="le" role="alert"></p><button class="btn">Entrar</button><p class="hint">Acesso restrito a usuários autorizados. Contas são criadas apenas pelo administrador.</p></form></div>`;
     return
   }
   const V={
@@ -271,7 +272,7 @@ function render(){
   const fh='',
   fk=flash;
   flash=null;
-  A.innerHTML=`<div class="shell"><nav aria-label="Navegação principal"><div class="brand">AMAGGI<small>Operações</small></div>${MENU().map(([k,t])=>`<button class="${k===view?'on':''}" data-view="${k}"${k===view?' aria-current="page"':''}>${ic(k)}${t}</button>`).join('')}<div class="sp"></div><div class="u"><i class="av">${esc(me.nome.split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase())}</i><span>${esc(me.nome)}<small>${roleLabel(me.perfil)}</small></span></div><button data-action="logout">Sair</button></nav><main><div class="top"><b>${(MENU().find(m=>m[0]===view)||[])[1]}</b><span>${new Date().toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long',year:'numeric'})} · ${roleLabel(me.perfil)}</span></div><div id="fl">${fh}</div>${V()}</main></div><div id="bd" data-action="close" aria-hidden="true"></div>`;
+  A.innerHTML=`<div class="shell"><nav aria-label="Navegação principal"><div class="brand">${BRAND_LOGO}<small>Operações</small></div>${MENU().map(([k,t])=>`<button class="${k===view?'on':''}" data-view="${k}"${k===view?' aria-current="page"':''}>${ic(k)}${t}</button>`).join('')}<div class="sp"></div><div class="u"><i class="av">${esc(me.nome.split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase())}</i><span>${esc(me.nome)}<small>${roleLabel(me.perfil)}</small></span></div><button data-action="logout">Sair</button></nav><main><div class="top"><b>${(MENU().find(m=>m[0]===view)||[])[1]}</b><span>${new Date().toLocaleDateString('pt-BR',{weekday:'long',day:'numeric',month:'long',year:'numeric'})} · ${roleLabel(me.perfil)}</span></div><div id="fl">${fh}</div>${V()}</main></div><div id="bd" data-action="close" aria-hidden="true"></div>`;
   if(view==='nf'){
     nfT();
     prev()

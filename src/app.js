@@ -328,6 +328,11 @@ export function createApp({ pool }) {
     fallthrough: false,
     index: false,
   }));
+  app.use('/images', express.static(path.join(root, 'images'), {
+    dotfiles: 'deny',
+    fallthrough: false,
+    index: false,
+  }));
   app.get(['/','/amaggi-operacoes.html'], (_request, response) => {
     response.sendFile(path.join(root, 'amaggi-operacoes.html'));
   });
